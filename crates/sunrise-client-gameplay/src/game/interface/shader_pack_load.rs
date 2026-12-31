@@ -942,6 +942,7 @@ impl crate::game::ClientGame<'_> {
         );
         #[cfg(not(any(test, feature = "test-support")))]
         let sync_test_build = false;
+        Self::note_pack_build_started(&name);
         renderer.load_shader_pack(job.key.dimension, loaded.post, table, name, job.started);
         if !renderer.shader_pack_build_pending() {
             self.client.pack_ids = None;
@@ -971,6 +972,41 @@ impl crate::game::ClientGame<'_> {
         self.pack_loader().active = Some(job);
     }
 
+    fn pack_build_marker() -> Option<std::path::PathBuf> {
+        Self::shader_packs_dir()
+            .parent()
+            .map(|dir| dir.join(sunrise_client_render::graphics::PACK_BUILD_MARKER))
+    }
+
+    fn note_pack_build_started(name: &str) {
+        let Some(path) = Self::pack_build_marker() else {
+            return;
+        };
+        let write = || -> std::io::Result<()> {
+            use std::io::Write as _;
+            let tmp = path.with_extension("tmp");
+            let mut file = std::fs::File::create(&tmp)?;
+            file.write_all(name.as_bytes())?;
+            file.sync_all()?;
+            std::fs::rename(&tmp, &path)?;
+            if let Some(dir) = path.parent()
+                && let Ok(dir) = std::fs::File::open(dir)
+            {
+                let _ = dir.sync_all();
+            }
+            Ok(())
+        };
+        if let Err(error) = write() {
+            log::warn!("shader pack {name}: could not write the build marker: {error}");
+        }
+    }
+
+    pub(super) fn clear_pack_build_marker() {
+        if let Some(path) = Self::pack_build_marker() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
     fn settle_gpu_build(
         &mut self,
         lp: &mut crate::game::ClientTurn,
@@ -978,6 +1014,7 @@ impl crate::game::ClientGame<'_> {
         validation: PackValidation,
         signature: RefusalSignature,
     ) {
+        Self::clear_pack_build_marker();
         job.stage = LoadStage::Finished { validation: None };
         let poll = self
             .client

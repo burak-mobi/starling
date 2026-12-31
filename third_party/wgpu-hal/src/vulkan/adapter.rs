@@ -2946,7 +2946,11 @@ impl super::Adapter {
 
         // Sunrise: the pipelines an earlier run compiled, when the application keeps them
         // (`disk_cache::set_file`). Data the driver turns down starts an empty cache instead.
-        let fallback_pipeline_cache = if super::disk_cache::enabled() {
+        let fallback_pipeline_cache = if super::disk_cache::enabled()
+            && !self
+                .workarounds
+                .contains(super::Workarounds::SERIAL_PIPELINE_COMPILES)
+        {
             let seed = super::disk_cache::seed(&self.phd_capabilities.properties);
             let seeded = seed.as_deref().and_then(|data| {
                 let info = vk::PipelineCacheCreateInfo::default().initial_data(data);

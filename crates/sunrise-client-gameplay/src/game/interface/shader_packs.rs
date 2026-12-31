@@ -1123,6 +1123,7 @@ impl crate::game::ClientGame<'_> {
     }
 
     pub(super) fn drop_published_shader_pack(&mut self, lp: &mut crate::game::ClientTurn) {
+        Self::clear_pack_build_marker();
         self.clear_published_shader_metadata(lp);
         self.client.native_shaders.identity_build = None;
         self.client.native_shaders.identity_seen = None;
@@ -1137,6 +1138,7 @@ impl crate::game::ClientGame<'_> {
         lp: &mut crate::game::ClientTurn,
         dimension: i32,
     ) {
+        Self::clear_pack_build_marker();
         self.clear_published_shader_metadata(lp);
         if let Some(renderer) = &mut self.client.renderer.0 {
             renderer.set_separate_ao(false);
