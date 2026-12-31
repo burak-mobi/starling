@@ -1167,6 +1167,7 @@ impl crate::game::ClientGame<'_> {
         if (self.client.native_shaders.picked != picked || choice != self.client.shader_choice)
             && self.client.screen != Screen::Options
         {
+            Self::clear_pack_build_marker();
             self.client.shader_choice = choice;
             self.client.native_shaders.select(picked);
             self.client.native_shaders.identity_build = None;
@@ -1185,6 +1186,41 @@ impl crate::game::ClientGame<'_> {
             }
         }
     }
+    fn pack_build_marker() -> Option<std::path::PathBuf> {
+        Self::shader_packs_dir()
+            .parent()
+            .map(|dir| dir.join(sunrise_client_render::graphics::PACK_BUILD_MARKER))
+    }
+
+    fn note_pack_build_started(name: &str) {
+        let Some(path) = Self::pack_build_marker() else {
+            return;
+        };
+        let write = || -> std::io::Result<()> {
+            use std::io::Write as _;
+            let tmp = path.with_extension("tmp");
+            let mut file = std::fs::File::create(&tmp)?;
+            file.write_all(name.as_bytes())?;
+            file.sync_all()?;
+            std::fs::rename(&tmp, &path)?;
+            if let Some(dir) = path.parent()
+                && let Ok(dir) = std::fs::File::open(dir)
+            {
+                let _ = dir.sync_all();
+            }
+            Ok(())
+        };
+        if let Err(error) = write() {
+            log::warn!("shader pack {name}: could not write the build marker: {error}");
+        }
+    }
+
+    pub(in crate::game::client_side) fn clear_pack_build_marker() {
+        if let Some(path) = Self::pack_build_marker() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
     /// A title screen frame, which loads no pack and resolves no pack path: shaders turned off in
     /// the settings still drop the pack now, and the cancelled builds that have ended are joined,
     /// as `shader_pack_inputs` does in a world, so neither keeps its GPU objects until a world
@@ -1335,6 +1371,7 @@ impl crate::game::ClientGame<'_> {
             .as_mut()
             .and_then(|r| r.poll_shader_pack_unless(stale))
         {
+            Self::clear_pack_build_marker();
             match report {
                 Ok(Some((programs, notes))) => {
                     remember(&path, fingerprint(&path), mode, true);
@@ -1558,6 +1595,7 @@ impl crate::game::ClientGame<'_> {
                         // (a phone takes seconds a frame can't give); the world draws without the
                         // pack until they are, and its ids wait for it (`pack_making`).
                         let pack_name = name.to_owned();
+                        Self::note_pack_build_started(name);
                         renderer.load_shader_pack_with(
                             dimension,
                             served,
@@ -1890,6 +1928,7 @@ impl crate::game::ClientGame<'_> {
         dimension: i32,
         error: &str,
     ) {
+        Self::clear_pack_build_marker();
         let path = Self::shader_packs_dir().join(name);
         let mode = self.client.settings.sunrise.iris_compat_of(name);
         remember(&path, fingerprint(&path), mode, false);

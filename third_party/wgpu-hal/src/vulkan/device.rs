@@ -28,6 +28,14 @@ impl super::DeviceShared {
             .then(|| COMPILING.lock())
     }
 
+    /// Sunrise: destroy a shader module under the same lock as the pipeline compiles: on the
+    /// Adreno drivers that crash in `LoadQGLCProgram` a concurrent destroy of a heap shader
+    /// module races the compiler of another thread too.
+    fn destroy_shader_module_serial(&self, raw: vk::ShaderModule) {
+        let _compiling = self.compiling();
+        unsafe { self.raw.destroy_shader_module(raw, None) };
+    }
+
     /// Set the name of `object` to `name`.
     ///
     /// If `name` contains an interior null byte, then the name set will be truncated to that byte.
@@ -688,12 +696,15 @@ impl super::Device {
             .flags(vk::ShaderModuleCreateFlags::empty())
             .code(spv);
 
-        let raw = unsafe {
+        let raw = {
             profiling::scope!("vkCreateShaderModule");
-            self.shared
-                .raw
-                .create_shader_module(&vk_info, None)
-                .map_err(map_err)?
+            let _compiling = self.shared.compiling();
+            unsafe {
+                self.shared
+                    .raw
+                    .create_shader_module(&vk_info, None)
+                    .map_err(map_err)?
+            }
         };
         fn map_err(err: vk::Result) -> crate::DeviceError {
             // We don't use VK_NV_glsl_shader
@@ -1942,9 +1953,7 @@ impl crate::Device for super::Device {
 
     unsafe fn destroy_shader_module(&self, module: super::ShaderModule) {
         match module {
-            super::ShaderModule::Raw(raw) => {
-                unsafe { self.shared.raw.destroy_shader_module(raw, None) };
-            }
+            super::ShaderModule::Raw(raw) => self.shared.destroy_shader_module_serial(raw),
             super::ShaderModule::Intermediate { .. } => {}
         }
 
@@ -2228,28 +2237,28 @@ impl crate::Device for super::Device {
             ..
         }) = compiled_vs
         {
-            unsafe { self.shared.raw.destroy_shader_module(raw_module, None) };
+            self.shared.destroy_shader_module_serial(raw_module);
         }
         if let Some(CompiledStage {
             temp_raw_module: Some(raw_module),
             ..
         }) = compiled_ts
         {
-            unsafe { self.shared.raw.destroy_shader_module(raw_module, None) };
+            self.shared.destroy_shader_module_serial(raw_module);
         }
         if let Some(CompiledStage {
             temp_raw_module: Some(raw_module),
             ..
         }) = compiled_ms
         {
-            unsafe { self.shared.raw.destroy_shader_module(raw_module, None) };
+            self.shared.destroy_shader_module_serial(raw_module);
         }
         if let Some(CompiledStage {
             temp_raw_module: Some(raw_module),
             ..
         }) = compiled_fs
         {
-            unsafe { self.shared.raw.destroy_shader_module(raw_module, None) };
+            self.shared.destroy_shader_module_serial(raw_module);
         }
 
         self.counters.render_pipelines.add(1);
@@ -2308,7 +2317,7 @@ impl crate::Device for super::Device {
         }
 
         if let Some(raw_module) = compiled.temp_raw_module {
-            unsafe { self.shared.raw.destroy_shader_module(raw_module, None) };
+            self.shared.destroy_shader_module_serial(raw_module);
         }
 
         self.counters.compute_pipelines.add(1);
@@ -2441,18 +2450,18 @@ impl crate::Device for super::Device {
         }?;
 
         if let Some(raw_module) = compiled_ray_gen.temp_raw_module {
-            unsafe { self.shared.raw.destroy_shader_module(raw_module, None) };
+            self.shared.destroy_shader_module_serial(raw_module);
         }
 
         if let Some(raw_module) = compiled_miss.temp_raw_module {
-            unsafe { self.shared.raw.destroy_shader_module(raw_module, None) };
+            self.shared.destroy_shader_module_serial(raw_module);
         }
 
         for raw_module in compiled_stages
             .into_iter()
             .flat_map(|stage| stage.temp_raw_module)
         {
-            unsafe { self.shared.raw.destroy_shader_module(raw_module, None) };
+            self.shared.destroy_shader_module_serial(raw_module);
         }
 
         self.counters.ray_tracing_pipelines.add(1);

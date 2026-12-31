@@ -317,6 +317,22 @@ impl Settings {
                 sunrise.save(dir);
             }
         }
+        if let Some(dir) = path.parent() {
+            let marker = dir.join(crate::graphics::PACK_BUILD_MARKER);
+            if let Ok(stuck) = std::fs::read_to_string(&marker) {
+                let _ = std::fs::remove_file(&marker);
+                let stuck = stuck.trim();
+                if !sunrise.shader_pack.is_empty()
+                    && (stuck.is_empty() || sunrise.shader_pack == stuck)
+                {
+                    log::warn!(
+                        "shader pack {stuck}: the last start stopped while its pipelines were built; turning it off"
+                    );
+                    sunrise.shader_pack.clear();
+                    sunrise.save(dir);
+                }
+            }
+        }
         let extras = crate::extras::Extras::from_text(&extras_text, keep_extras);
         // The enabled mods are the game folder's, shared by its players (`--player-dir`).
         let mods = path

@@ -10,6 +10,10 @@ pub const FILE: &str = "sunrise-graphics.txt";
 /// the next start, it means HDR output took the game down there: HDR output is held back on
 /// that driver ([`Graphics::hdr_failed_start`]), and the mode stays as the player chose it.
 pub const HDR_MARKER: &str = "sunrise-hdr-pending";
+/// Written before a shader pack's pipelines are built and removed once the build ends. Found
+/// at the next start, it means the driver took the process down while compiling that pack
+/// (the Adreno `LoadQGLCProgram` crash): the pack is turned off so the game starts again.
+pub const PACK_BUILD_MARKER: &str = "sunrise-pack-build";
 /// The marker's text for a window whose HDR output starts on `driver`
 /// (`gfx::output::window_driver`).
 pub(crate) fn hdr_marker_text(driver: &str) -> String {
