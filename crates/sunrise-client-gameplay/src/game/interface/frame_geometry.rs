@@ -289,6 +289,14 @@ impl crate::game::ClientGame<'_> {
                 rotation: [0.0; 3],
                 scale: 1.0,
             };
+            // Punchy-style first-person hand animation (Starlight).
+            punchy_hand_pose(
+                &mut render,
+                item.as_ref().map(|s| &*s.item),
+                used_hand == Some(hand),
+                self.client.frames,
+                self.client.settings.main_hand_left,
+            );
             // RenderHandEvent: the mods pose the hand, draw in it or leave vanilla's out.
             if snapshot.is_some()
                 && self.render_hand_cancelled(&mut render, to_world, packed, &mut out, &mut runs)
@@ -754,3 +762,122 @@ mod celestial_body_tests {
 use sunrise_gameplay_common::game::held_items::HeldItemsGameExt1 as _;
 
 use sunrise_gameplay_common::game::player_identity::PlayerIdentityGameExt1 as _;
+
+/// Punchy-style first-person hand/item animation: weighty swings with follow-through,
+/// visible idle breathing and sway, item-aware using animation and equip dip/tilt.
+fn punchy_hand_pose(
+    render: &mut mod_api::HandRender<'_>,
+    item: Option<&str>,
+    using: bool,
+    frame: u64,
+    main_hand_left: bool,
+) {
+    use std::f32::consts::{PI, TAU};
+
+    let finite = |v: f32, d: f32| if v.is_finite() { v } else { d };
+    let off = matches!(render.hand, mod_api::Hand::Off);
+    let side = if off != main_hand_left { -1.0_f32 } else { 1.0 };
+    let s = finite(render.swing, 0.0).clamp(0.0, 1.0);
+    let e = finite(render.equip, 0.0).clamp(0.0, 1.2);
+    let time = (frame % 3600) as f32 / 60.0;
+    let wave = |hz: f32| (time * hz * TAU + if off { 1.3 } else { 0.0 }).sin();
+
+    let name = item.map_or("", |id| id.rsplit(':').next().unwrap_or(id));
+    let drink = matches!(name, "potion" | "milk_bucket" | "honey_bottle");
+    let food = drink
+        || matches!(
+            name,
+            "apple"
+                | "golden_apple"
+                | "enchanted_golden_apple"
+                | "bread"
+                | "carrot"
+                | "golden_carrot"
+                | "potato"
+                | "baked_potato"
+                | "beetroot"
+                | "melon_slice"
+                | "sweet_berries"
+                | "glow_berries"
+                | "cookie"
+                | "pumpkin_pie"
+                | "dried_kelp"
+                | "rotten_flesh"
+                | "beef"
+                | "porkchop"
+                | "chicken"
+                | "mutton"
+                | "rabbit"
+                | "cod"
+                | "salmon"
+        )
+        || name.starts_with("cooked_")
+        || name.ends_with("_stew")
+        || name.ends_with("_soup");
+
+    let breath = wave(0.25);
+    let sway = wave(0.15);
+    let mut t = [side * 0.006 * sway, 0.010 * breath, 0.0];
+    let mut r = [1.2 * breath, side * 0.8 * sway, side * 0.7 * sway];
+    let mut scale = 0.0_f32;
+
+    let hit = (s.sqrt() * PI).sin();
+    let follow = (s * TAU).sin() * s;
+
+    if using && food {
+        let bob = wave(if drink { 2.0 } else { 4.0 }).abs();
+        t[0] -= side * 0.14;
+        t[1] += 0.07 + if drink { 0.015 } else { 0.035 } * bob;
+        t[2] += 0.06;
+        r[0] += if drink { 28.0 + 5.0 * bob } else { 10.0 + 9.0 * bob };
+        r[1] += side * 22.0;
+        r[2] += side * 12.0;
+    } else if using && matches!(name, "bow" | "crossbow") {
+        let tremor = wave(9.0) * 0.003;
+        t[0] += tremor - side * if name == "bow" { 0.10 } else { 0.14 };
+        t[1] += 0.04 + tremor;
+        t[2] += 0.07;
+        r[1] += side * 10.0;
+        r[2] -= side * if name == "bow" { 14.0 } else { 5.0 };
+    } else if name.ends_with("_sword") {
+        t[0] -= side * (0.15 * hit + 0.04 * follow);
+        t[1] += 0.06 * follow - 0.04 * hit;
+        t[2] -= 0.10 * hit;
+        r[0] -= 30.0 * hit;
+        r[1] += side * (32.0 * hit + 10.0 * follow);
+        r[2] += side * (38.0 * hit - 14.0 * follow);
+        scale += 0.04 * hit;
+    } else if ["_axe", "_pickaxe", "_shovel", "_hoe"]
+        .iter()
+        .any(|k| name.ends_with(k))
+    {
+        let weight = if name.ends_with("_axe") { 1.15 } else { 1.0 };
+        t[0] -= side * 0.05 * hit;
+        t[1] += weight * (0.08 * follow - 0.09 * hit);
+        t[2] -= weight * 0.11 * hit;
+        r[0] += weight * (18.0 * follow - 42.0 * hit);
+        r[2] += side * 9.0 * hit;
+        scale += 0.03 * hit;
+    } else {
+        let power = if item.is_none() { 1.0 } else { 0.7 };
+        t[0] -= side * 0.07 * hit * power;
+        t[1] += (0.04 * follow - 0.02 * hit) * power;
+        t[2] -= 0.13 * hit * power;
+        r[0] -= 20.0 * hit * power;
+        r[1] += side * 14.0 * hit * power;
+        r[2] += side * 8.0 * follow * power;
+        scale += 0.04 * hit * power;
+    }
+
+    t[1] -= 0.14 * e;
+    r[0] -= 22.0 * e;
+    r[2] += side * 14.0 * e;
+
+    for i in 0..3 {
+        render.translation[i] =
+            (finite(render.translation[i], 0.0) + t[i]).clamp(-0.25, 0.25);
+        render.rotation[i] =
+            (finite(render.rotation[i], 0.0) + r[i]).clamp(-60.0, 60.0);
+    }
+    render.scale = (finite(render.scale, 1.0) + scale).clamp(0.8, 1.25);
+}
